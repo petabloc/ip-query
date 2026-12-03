@@ -20,8 +20,11 @@ Useful if you suspect you are being scanned and want to identify if it's a bad a
 ## Quick Start
 
 ```bash
-# Install dependencies
-npm install
+# Install, build and link the CLI (see Installation for details)
+npm install && npm run build && npm run install-global
+
+# Configure once (creates ~/.ip-query)
+ip-query --configure
 
 # File input mode (supports both .txt and .csv files)
 ip-query --file-in timestamps.txt --time-in-seconds 5
@@ -79,12 +82,12 @@ ip-query --time-from <TIME> --time-to <TIME> [OPTIONS]
 | Option | Description |
 |--------|-------------|
 | `--file-in <FILE>` | Input file containing timestamps (required for file mode) |
-| `--time-in-seconds <NUM>` | Time window in seconds 1-3600 (no limit with --ip) |
+| `--time-in-seconds <NUM>` | Time window in seconds, 1-3600 (no upper limit with `--ip`). Required for `.txt` files and single-column CSVs; optional for CSV formats 2 and 3, which carry their own spans |
 | `--time-from <TIME>` | Start time for analysis (required for time range mode) |
 | `--time-to <TIME>` | End time for analysis (required for time range mode) |
-| `--ip <IP_ADDRESS>` | Search for specific IP address in flow logs |
-| `--output <FILE>` | Save detailed results to specified file |
-| `--region <REGION>` | AWS region (optional, auto-detects from environment) |
+| `--ip <IPV4_ADDRESS>` | Search for a specific IPv4 address in flow logs |
+| `--output <FILE>` | Also save detailed results to this file (works with and without `--ip`) |
+| `--region <REGION>` | AWS region (optional; defaults to `AWS_REGION` from `~/.ip-query` or the environment) |
 | `--configure` | Setup configuration interactively |
 | `--verbose` | Show detailed analysis progress |
 | `--help` | Show help message |
@@ -113,7 +116,7 @@ Run the configuration wizard to create your `~/.ip-query` configuration file:
 ip-query --configure
 ```
 
-This will display a configuration template that you can copy to `~/.ip-query`.
+The wizard prompts for your region, optional profile, flow log group and optional API keys, then writes `~/.ip-query` (permissions `0600`, since it may hold API keys). Values already set as real environment variables take precedence over the file.
 
 ### Manual Setup
 
@@ -128,7 +131,8 @@ Alternatively, create a `~/.ip-query` file manually in your home directory:
 AWS_REGION=us-gov-east-1
 AWS_PROFILE=govcloud-profile
 
-# VPC Flow Log Configuration
+# VPC Flow Log Configuration (required; used for all queries.
+# Without it the tool refuses to run)
 VPC_FLOW_LOG_GROUP_NAME=/vpc/flowlogs/all
 
 # Threat Intelligence API Keys (Optional)
@@ -287,8 +291,8 @@ ip-query --ip 172.59.123.152 --time-from "2025-01-15 00:00:00" --time-to "2025-0
 ### How It Works
 - When `--ip` is specified, the tool filters VPC Flow Log records to only include those where the IP appears as either source (`srcaddr`) or destination (`dstaddr`)
 - **No Time Limit**: IP searches have no time constraints (vs 1 hour limit for general analysis)
-- **Server-Side Filtering**: Uses CloudWatch Logs Insights filtering for maximum efficiency
-- **Unlimited Results**: Automatic pagination handles any number of matching records
+- **Client-Side Filtering**: Each time slice is fetched (up to 10,000 records) and then filtered to the target IP; a warning is printed if the limit is reached, in which case narrow the time range
+- **Large Ranges**: Ranges over 24 hours are automatically split into 1-hour chunks
 - **Optimized Output**: Skips threat intelligence analysis and focuses on flow log data only
 - **Direct Results**: Displays matching flow log records in CSV format for easy analysis
 - Output shows both the filtered record count and the total records found for comparison
@@ -310,14 +314,14 @@ ip-query --ip 172.59.123.152 --time-from "2025-01-15 00:00:00" --time-to "2025-0
 - Same format as AWS Console "Export results" feature
 
 **Optional File Output (when using `--output`):**
-- Additional detailed analysis file with custom format
+- Additional detailed analysis file, written alongside the CSV
 - Time range breakdown and filtering information
 
 ### Large-Scale Query Support
 **Automatic Pagination:**
-- Time ranges > 1 hour are automatically broken into 1-hour chunks
-- Each chunk processes up to 10,000 records with server-side filtering
-- Supports unlimited total results across all chunks
+- Time ranges > 24 hours are automatically broken into 1-hour chunks
+- Each chunk retrieves up to 10,000 records, which are then filtered client-side to the target IP
+- A warning is shown when a chunk hits the record limit (results may be incomplete)
 - Progress tracking shows chunk processing in verbose mode
 
 **Example for 24+ Hour Queries:**
@@ -335,13 +339,12 @@ ip-query --ip 172.59.120.94 --time-from "2025-08-04T00:00:00" --time-to "2025-08
 ```
 
 ### Supported IP Types
-- IPv4 addresses: `192.168.1.1`, `10.0.0.1`, `172.16.0.1`
+- IPv4 addresses only (validated up front): `192.168.1.1`, `10.0.0.1`, `203.0.113.5`
 - Public and private IP addresses
-- Any valid IP format found in VPC Flow Logs
 
 ## Requirements
 
-- Node.js 18+ with TypeScript support
+- Node.js 20+
 - AWS CLI configured with appropriate profile
 - Access to VPC Flow Logs in your AWS environment
 - Appropriate security clearance (for GovCloud)

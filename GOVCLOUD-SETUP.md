@@ -52,7 +52,7 @@ aws logs describe-log-groups --profile govcloud --region us-gov-east-1
 
 ## Environment Configuration
 
-### .env for GovCloud
+### ~/.ip-query for GovCloud
 
 ```bash
 # GovCloud Configuration

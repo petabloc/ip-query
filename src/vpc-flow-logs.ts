@@ -186,6 +186,14 @@ export class VPCFlowLogAnalyzer {
 
       const allRecords = this.parseQueryResults(results.results || []);
 
+      // CloudWatch Logs Insights silently truncates at the query limit
+      const queryLimit = this.targetIP ? 10000 : 1000;
+      if (allRecords.length >= queryLimit) {
+        console.warn(
+          `Warning: query for ${query.startTime}-${query.endTime} hit the ${queryLimit}-record limit; results may be incomplete. Use a narrower time range.`
+        );
+      }
+
       // Apply client-side IP filtering if targetIP is specified
       if (this.targetIP) {
         const filteredRecords = allRecords.filter(

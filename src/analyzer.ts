@@ -56,6 +56,13 @@ export interface AnalyzerOptions {
   outputFile?: string;
 }
 
+/**
+ * Percentage of checked IPs that were malicious (0 when nothing was checked)
+ */
+function detectionRate(stats: { totalChecked: number; maliciousCount: number }): number {
+  return stats.totalChecked > 0 ? (stats.maliciousCount / stats.totalChecked) * 100 : 0;
+}
+
 export class IPQueryAnalyzer {
   private vpcAnalyzer: VPCFlowLogAnalyzer;
   private threatChecker: ThreatIntelligenceChecker;
@@ -161,23 +168,33 @@ export class IPQueryAnalyzer {
   private async performAnalysis(timeRanges: TimeRange[]): Promise<AnalysisResults> {
     // Step 1: Initialize VPC Flow Log analyzer
     console.log('Initializing AWS VPC Flow Log analyzer...');
-    const logGroups = await this.vpcAnalyzer.discoverFlowLogs();
-    console.log(`   • Found ${logGroups.length} VPC Flow Log groups`);
+    // Prefer the log group from configuration; fall back to auto-discovery
+    const configuredLogGroup = process.env.VPC_FLOW_LOG_GROUP_NAME?.trim();
+    let logGroup: string;
 
-    if (logGroups.length === 0) {
-      throw new Error(
-        'No VPC Flow Log groups found. Ensure VPC Flow Logs are enabled and accessible.'
-      );
+    if (configuredLogGroup) {
+      logGroup = configuredLogGroup;
+      console.log(`   • Using configured log group: ${logGroup}\n`);
+    } else {
+      const logGroups = await this.vpcAnalyzer.discoverFlowLogs();
+      console.log(`   • Found ${logGroups.length} VPC Flow Log groups`);
+
+      if (logGroups.length === 0) {
+        throw new Error(
+          'No VPC Flow Log groups found. Ensure VPC Flow Logs are enabled and accessible, or set VPC_FLOW_LOG_GROUP_NAME.'
+        );
+      }
+
+      logGroup = logGroups[0];
+      console.log(`   • Using log group: ${logGroup}\n`);
     }
-
-    console.log(`   • Using log group: ${logGroups[0]}\n`);
 
     // Step 2: Query VPC Flow Logs
     console.log('Querying VPC Flow Logs...');
     const queries = timeRanges.map(range => ({
       startTime: range.startTime,
       endTime: range.endTime,
-      logGroupName: logGroups[0],
+      logGroupName: logGroup,
     }));
 
     const flowLogResults = await this.vpcAnalyzer.queryMultipleTimeRanges(queries);
@@ -269,9 +286,7 @@ export class IPQueryAnalyzer {
 
       console.log(`   • Checked ${threatStats.totalChecked} public IPs`);
       console.log(`   • Found ${threatStats.maliciousCount} malicious IPs`);
-      console.log(
-        `   • Detection rate: ${((threatStats.maliciousCount / threatStats.totalChecked) * 100).toFixed(1)}%`
-      );
+      console.log(`   • Detection rate: ${detectionRate(threatStats).toFixed(1)}%`);
     } else {
       console.log('\nSkipping threat intelligence analysis for IP search...');
     }
@@ -301,7 +316,7 @@ export class IPQueryAnalyzer {
         checkedIPs: threatStats.totalChecked,
         maliciousCount: threatStats.maliciousCount,
         cleanCount: threatStats.cleanCount,
-        detectionRate: (threatStats.maliciousCount / threatStats.totalChecked) * 100,
+        detectionRate: detectionRate(threatStats),
         sources: Object.fromEntries(threatStats.topSources),
       },
       wafBlocklist,
@@ -425,6 +440,7 @@ export class IPQueryAnalyzer {
   ): Promise<string | undefined> {
     try {
       const fs = await import('fs/promises');
+      let csvFilename: string | undefined;
       const timestamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
 
       // Save WAF blocklist (only for general analysis, not IP searches)
@@ -436,10 +452,9 @@ export class IPQueryAnalyzer {
 
       // Save CSV export for IP searches (AWS CloudWatch Logs Insights format)
       if (this.targetIP) {
-        const csvFilename = `ip-search-${this.targetIP.replace(/\./g, '-')}-${timestamp}.csv`;
+        csvFilename = `ip-search-${this.targetIP.replace(/[.:]/g, '-')}-${timestamp}.csv`;
         const csvContent = this.generateAWSStyleCSV(timeRangeResults);
         await fs.writeFile(csvFilename, csvContent);
-        return csvFilename;
       }
 
       // Save detailed results if output file is specified
@@ -477,6 +492,8 @@ export class IPQueryAnalyzer {
         await fs.writeFile(this.outputFile, outputContent);
         console.log(`Detailed results saved to: ${this.outputFile}`);
       }
+
+      return csvFilename;
     } catch (error) {
       console.warn(
         `Warning: Could not save files: ${error instanceof Error ? error.message : 'Unknown error'}`

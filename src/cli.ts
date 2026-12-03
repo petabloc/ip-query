@@ -42,9 +42,18 @@ async function loadConfiguration(): Promise<void> {
       configContent.split('\n').forEach((line: string) => {
         const trimmed = line.trim();
         if (trimmed && !trimmed.startsWith('#')) {
-          const [key, ...valueParts] = trimmed.split('=');
+          const [rawKey, ...valueParts] = trimmed.split('=');
+          const key = rawKey.trim();
           if (key && valueParts.length > 0) {
-            process.env[key] = valueParts.join('=');
+            let value = valueParts.join('=').trim();
+            // Strip optional surrounding quotes
+            if (/^(".*"|'.*')$/.test(value)) {
+              value = value.slice(1, -1);
+            }
+            // Real environment variables take precedence over the config file
+            if (process.env[key] === undefined) {
+              process.env[key] = value;
+            }
           }
         }
       });
@@ -52,6 +61,14 @@ async function loadConfiguration(): Promise<void> {
   } catch {
     // Config file doesn't exist or can't be read, that's fine
   }
+}
+
+/**
+ * Validate a dotted-quad IPv4 address
+ */
+function isValidIPv4(ip: string): boolean {
+  const parts = ip.split('.');
+  return parts.length === 4 && parts.every(p => /^\d{1,3}$/.test(p) && Number(p) <= 255);
 }
 
 class IPQueryCLI {
@@ -141,6 +158,10 @@ class IPQueryCLI {
     const hasFileInput = args['file-in'];
     const hasTimeRange = args['time-from'] && args['time-to'];
 
+    if (args.ip && !isValidIPv4(args.ip)) {
+      throw new Error(`Invalid IP address: ${args.ip} (expected IPv4, e.g. 203.0.113.5)`);
+    }
+
     if (!hasFileInput && !hasTimeRange) {
       throw new Error('Either --file-in or both --time-from and --time-to are required');
     }
@@ -174,24 +195,33 @@ class IPQueryCLI {
    * Run file input mode
    */
   private async runFileInputMode(args: CLIArgs): Promise<void> {
-    if (!args['time-in-seconds']) {
+    // CSV formats 2 and 3 carry their own time spans, so the window is optional for .csv files
+    const isCsvFile = args['file-in']!.toLowerCase().endsWith('.csv');
+    if (!args['time-in-seconds'] && !isCsvFile) {
       throw new Error('--time-in-seconds is required when using --file-in');
     }
 
     // Parse time window
-    const timeWindow = parseInt(args['time-in-seconds']);
+    let timeWindow = 0;
+    if (args['time-in-seconds']) {
+      timeWindow = /^\d+$/.test(args['time-in-seconds'].trim())
+        ? parseInt(args['time-in-seconds'], 10)
+        : NaN;
 
-    if (isNaN(timeWindow) || timeWindow < 1) {
-      throw new Error('--time-in-seconds must be at least 1 second');
-    }
+      if (isNaN(timeWindow) || timeWindow < 1) {
+        throw new Error('--time-in-seconds must be at least 1 second');
+      }
 
-    // Only apply time limit for general analysis, no limit for IP search
-    if (!args.ip && timeWindow > 3600) {
-      throw new Error('--time-in-seconds must be between 1 and 3600 (1 hour) for general analysis');
+      // Only apply time limit for general analysis, no limit for IP search
+      if (!args.ip && timeWindow > 3600) {
+        throw new Error(
+          '--time-in-seconds must be between 1 and 3600 (1 hour) for general analysis'
+        );
+      }
     }
 
     // Read input file
-    const timestamps = await this.readTimestampFile(args['file-in']!, timeWindow);
+    const timestamps = await this.readTimestampFile(args['file-in']!, timeWindow || undefined);
 
     // Run analysis
     if (
@@ -425,12 +455,15 @@ MODES:
 
 OPTIONS:
     --file-in <FILE>           Input file containing timestamps
-    --time-in-seconds <NUM>    Time window in seconds (1-3600, required with --file-in)
+    --time-in-seconds <NUM>    Time window in seconds (required with --file-in unless a CSV
+                               carries its own spans; 1-3600 unless --ip)
     --time-from <TIME>         Start time for analysis
     --time-to <TIME>           End time for analysis
-    --ip <IP_ADDRESS>          Search for specific IP address in flow logs
-    --output <FILE>            Save results to specified file
-    --region <REGION>          AWS region (optional, auto-detects from environment)
+    --ip <IPV4_ADDRESS>        Search flow logs for a specific IPv4 address
+                               (skips threat intelligence; exports a CSV)
+    --output <FILE>            Also save detailed results to this file
+    --region <REGION>          AWS region (optional; defaults to AWS_REGION from
+                               ~/.ip-query or the environment)
     --configure                Setup configuration interactively
     --verbose                  Show detailed analysis progress
     --help                     Show this help message
@@ -470,11 +503,12 @@ INPUT FILE FORMATS:
     • Format 2: timestamp,span_seconds
     • Format 3: start_timestamp,end_timestamp
     
-    Use --help with invalid CSV to see detailed format guide.
+    An invalid CSV file prints a detailed format guide.
 
 CONFIGURATION:
     Configuration is stored in ~/.ip-query in your home directory.
     Run 'ip-query --configure' to set up or modify configuration.
+    Environment variables override values in the file.
 
 CONSTRAINTS:
     • Minimum time span: 1 second
@@ -586,13 +620,16 @@ CONSTRAINTS:
 
       // Write configuration file
       try {
-        fs.writeFileSync(configPath, configContent, 'utf-8');
+        // Config may contain API keys: restrict to owner read/write
+        fs.writeFileSync(configPath, configContent, { encoding: 'utf-8', mode: 0o600 });
+        fs.chmodSync(configPath, 0o600);
         console.log(`\nConfiguration saved successfully to: ${configPath}`);
         console.log('');
         console.log('Setup complete! You can now use ip-query with your configuration.');
         console.log('');
         console.log('Example usage:');
         console.log('  ip-query --time-from "2025-01-01 12:00:00" --time-to "2025-01-01 12:00:10"');
+        console.log('  ip-query --help   # full list of options');
       } catch (error) {
         console.log(
           `\nError writing configuration file: ${error instanceof Error ? error.message : 'Unknown error'}`
@@ -625,8 +662,8 @@ CONSTRAINTS:
 // CLI entry point - run when this module is executed directly or via shebang
 if (
   import.meta.url === `file://${process.argv[1]}` ||
-  process.argv[1].endsWith('cli.js') ||
-  process.argv[1].endsWith('ip-query')
+  process.argv[1]?.endsWith('cli.js') ||
+  process.argv[1]?.endsWith('ip-query')
 ) {
   const cli = new IPQueryCLI();
   cli.run(process.argv.slice(2)).catch(error => {

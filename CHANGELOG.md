@@ -35,6 +35,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- Configured `VPC_FLOW_LOG_GROUP_NAME` is now actually used for queries (previously overridden by auto-discovery, which also needed extra IAM permissions)
+- `--output` is now honored together with `--ip` (previously silently ignored)
+- CSV formats 2 and 3 no longer require `--time-in-seconds`, matching the docs
+- Detection rate no longer prints `NaN%` when no public IPs were checked
+- `--ip` is validated as IPv4; `--time-in-seconds` rejects non-numeric input such as `5abc`
+- Warning shown when a query hits the CloudWatch record limit (results may be truncated)
+- Config file is written with `0600` permissions; real environment variables now override `~/.ip-query`; quoted values are supported
+
+### Documentation
+- Removed references to a non-existent interactive mode and `--file-out`
+- Corrected claims about server-side filtering and unlimited results for `--ip` searches
+- Clarified configuration, `--output`, `--region` and Node.js 20+ requirement
+
+### Removed
+- Stray `test-timestamps.ts` script (imported a non-existent module)
+
 ### Added
 - Initial release of IP Query Tool
 - VPC Flow Log analysis with threat intelligence integration

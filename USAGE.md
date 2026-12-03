@@ -20,8 +20,8 @@ The tool supports flexible time input parsing with automatic format detection:
 - **Single Timestamp**: Creates a window centered on the timestamp
   - `--time-in-seconds 4` → 2 seconds before + 2 seconds after
   - `--time-in-seconds 5` → 2 seconds before + 3 seconds after (uneven split)
-- **Time Range**: Direct start/end specification in interactive mode
-- **Constraints**: 1 second minimum, 3600 seconds (1 hour) maximum
+- **Time Range**: Use `--time-from` / `--time-to` for an explicit start and end
+- **Constraints**: 1 second minimum, 3600 seconds (1 hour) maximum for general analysis (no maximum with `--ip`)
 
 ## Input File Formats
 
@@ -53,8 +53,11 @@ ip-query --file-in timestamps.txt --time-in-seconds 5
 # With region specification
 ip-query --file-in data.txt --time-in-seconds 10 --region us-east-1
 
-# Save results to file
-ip-query --file-in data.txt --time-in-seconds 5 --file-out analysis.json
+# Save detailed results to a file (in addition to the WAF blocklist)
+ip-query --file-in data.txt --time-in-seconds 5 --output analysis.txt
+
+# Search for one IP over a time range (exports a CSV)
+ip-query --ip 203.0.113.5 --time-from "2025-07-26 00:49:00" --time-to "2025-07-26 06:00:00"
 ```
 
 ### Environment-Specific Examples
@@ -80,38 +83,12 @@ ip-query --file-in data.txt --time-in-seconds 5 --region us-gov-east-1
 ip-query --file-in data.txt --time-in-seconds 10 --region us-gov-west-1
 ```
 
-## Interactive Mode Workflows
-
-### File Analysis Workflow
-```
-ip-query> analyze
-📁 Select analysis type:
-1. File input (analyze timestamps from file)
-2. Time range (analyze specific time window)
-Choose option (1-2): 1
-
-Enter timestamp file path: /path/to/timestamps.txt
-Enter time window in seconds (1-3600): 5
-Enter AWS region (optional, press Enter for auto-detect): us-gov-east-1
-Enter output file (optional, press Enter to skip): results.json
-```
-
-### Time Range Analysis Workflow
-```
-ip-query> time-range
-📅 Enter time range for analysis:
-Enter start time: 2025-07-26 00:49:00
-Enter end time: 2025-07-26 00:52:00
-Enter AWS region (optional, press Enter for auto-detect): 
-Enter output file (optional, press Enter to skip): 
-```
-
 ## Output Analysis
 
 ### Console Output Structure
 1. **Environment Detection**: Shows detected AWS environment and region
 2. **Timestamp Analysis**: Parsing results and time window information
-3. **VPC Flow Log Discovery**: Available log groups
+3. **Log Group**: The configured `VPC_FLOW_LOG_GROUP_NAME` (auto-discovery is only a fallback)
 4. **Query Execution**: Real-time progress of CloudWatch queries
 5. **IP Analysis**: Public/private IP counts and patterns
 6. **Threat Intelligence**: Malicious IP detection results
@@ -121,8 +98,10 @@ Enter output file (optional, press Enter to skip):
 - **Text Format**: `aws-waf-blocklist-YYYY-MM-DDTHH-MM-SS.txt`
   - Human-readable with comments and confidence levels
   - Direct copy-paste into AWS WAF
-- **JSON Format**: `results.json` (if --file-out specified)
-  - Complete analysis data for programmatic use
+- **Detailed text**: the path given to `--output`
+  - Per-time-range record counts, IPs and flow log records
+- **IP search CSV**: `ip-search-<IP>-<timestamp>.csv` (with `--ip`)
+  - CloudWatch Logs Insights export format
 
 ## AWS WAF Integration
 
@@ -199,5 +178,6 @@ aws ec2 describe-flow-logs --region us-gov-east-1
 
 - **GovCloud Data**: Ensure analysis results stay within GovCloud boundaries
 - **API Keys**: Store threat intelligence API keys securely
-- **Logging**: Tool logs do not contain sensitive IP information
+- **Logging**: Console output and exported files contain IP addresses from your flow logs; handle them accordingly
+- **Config file**: `~/.ip-query` is created with owner-only permissions
 - **Output Files**: Generated blocklists may contain sensitive network information
