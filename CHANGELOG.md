@@ -1,5 +1,12 @@
 # Changelog
 
+## [v1.0.4] - 2026-12-03
+
+### Changes
+- Release v1.0.4
+- Automated release from main branch
+
+
 ## [v1.0.3] - 2025-08-06
 
 ### Changes
